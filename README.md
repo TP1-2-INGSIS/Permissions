@@ -1,10 +1,47 @@
 # Permissions
 
-Internal service (not exposed by nginx) that stores snippet permissions and searches users to share with.
+Internal service that stores per-snippet permissions (who owns / can read which snippet) and searches users to share with. Its only client is the Snippets service.
 
-## Users search (`GET /users?search=&limit=`)
+## Internal only
+
+The service does **not** validate JWTs and has no authentication of its own. It is protected by the private network: nginx does not expose it and only Snippets reaches it (`PERMISSIONS_URL` on the Snippets side). Never publish its port.
+
+## Roles and actions
+
+| Role | Meaning |
+|---|---|
+| `OWNER` | Creator of the snippet. Allowed for `READ`, `WRITE` and `SHARE`. |
+| `READ` | Shared with the user. Allowed for `READ` only. |
+
+A user has at most one permission per snippet (unique `userId` + `snippetId`).
+
+## Endpoints
+
+All JSON. `snippetId` is a UUID, `userId` is an opaque string (Auth0 `sub`, e.g. `auth0|123`).
+
+### `/permissions`
+
+| Method and path | Description |
+|---|---|
+| `POST /permissions` | Create a permission. Body `{"snippetId", "userId", "role"}` (`role` defaults to `READ`; `snippetRole` is accepted as an alias). `201` with `{id, userId, snippetId, role, createdAt}`. `409 {"error":"ALREADY_EXISTS"}` if it already exists. |
+| `GET /permissions?userId=&role=` | Permissions of a user, `role` optional. Returns `[{snippetId, role}]`. |
+| `GET /permissions/check?userId=&snippetId=&action=` | `action` is `READ` (default), `WRITE` or `SHARE`. Returns `{allowed, role}` (`role` is `null` when the user has no permission). |
+| `GET /permissions/can-read?userId=&snippetId=` | Returns `{"canRead": boolean}`. |
+| `GET /permissions/can-write?userId=&snippetId=` | Returns `{"canWrite": boolean}`. |
+| `POST /permissions/share` | Body `{"ownerId", "targetUserId", "snippetId"}`. Only an `OWNER` can share (otherwise `403`); the target gets `READ` (an existing `OWNER` is not downgraded). Returns the target permission. |
+| `GET /permissions/snippets/{snippetId}` | Users with access to a snippet: `[{userId, role}]`. |
+| `DELETE /permissions/snippets/{snippetId}` | Deletes every permission of the snippet. `204`. |
+| `GET /permissions/user/{userId}?role=` | Snippet ids of a user: `[uuid]`. |
+
+Snippets currently calls: `POST /permissions`, `GET /permissions`, `GET /permissions/check`, `GET` and `DELETE /permissions/snippets/{snippetId}` and `GET /users`. The remaining routes (`share`, `user/{userId}`, `can-read`, `can-write`) are kept as part of the service contract but are not used by Snippets today. The singular `/permissions/snippet/{id}` alias was removed.
+
+### Users search
+
+`GET /users?search=&limit=` (default `limit` 10).
 
 Returns `[{id, name, email}]`. `id` is the Auth0 `user_id` (the JWT `sub`), `name` falls back to nickname and then email. Search is a prefix match over name, email and nickname (Auth0 v3 needs at least 3 characters for a wildcard; shorter terms match exactly). A blank search returns the first `limit` users (max 100).
+
+Environment variables:
 
 | Variable | Required | Description |
 |---|---|---|
@@ -16,6 +53,22 @@ Returns `[{id, name, email}]`. `id` is the Auth0 `user_id` (the JWT `sub`), `nam
 With `USERS_PROVIDER=auth0` the service fails to start if any of the three Auth0 variables is missing. Auth0 failures are returned as `502` with `{"error": "USERS_PROVIDER_ERROR", ...}`.
 
 Other variables: `PORT`, `DB_URL`, `DB_USERNAME`, `DB_PASSWORD`.
+
+## Running
+
+```bash
+./gradlew bootRun
+```
+
+Needs PostgreSQL (`DB_URL`, default `jdbc:postgresql://localhost:5432/permissions_db`). The schema is managed by Hibernate (`ddl-auto=update`).
+
+## Tests
+
+```bash
+./gradlew test    # unit and MVC tests (Testcontainers needs Docker)
+./gradlew check   # Spotless, Checkstyle, tests and JaCoCo coverage gate
+./gradlew build
+```
 
 ## Quality gates
 

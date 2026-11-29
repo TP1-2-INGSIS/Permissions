@@ -50,12 +50,12 @@ public class SnippetPermissionController {
     return ResponseEntity.ok(service.checkPermission(userId, snippetId, action));
   }
 
-  @GetMapping({"/snippets/{snippetId}", "/snippet/{snippetId}"})
+  @GetMapping("/snippets/{snippetId}")
   public ResponseEntity<List<UserPermissionItem>> getUsersOfSnippet(@PathVariable UUID snippetId) {
     return ResponseEntity.ok(service.getUsersOfSnippet(snippetId));
   }
 
-  @DeleteMapping({"/snippets/{snippetId}", "/snippet/{snippetId}"})
+  @DeleteMapping("/snippets/{snippetId}")
   public ResponseEntity<Void> deleteSnippetPermissions(@PathVariable UUID snippetId) {
     service.deletePermissionsForSnippet(snippetId);
     return ResponseEntity.noContent().build();
