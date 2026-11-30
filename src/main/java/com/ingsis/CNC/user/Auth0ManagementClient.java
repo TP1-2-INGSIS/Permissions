@@ -1,21 +1,35 @@
 package com.ingsis.CNC.user;
 
 import com.fasterxml.jackson.annotation.JsonProperty;
+import java.net.ConnectException;
+import java.net.NoRouteToHostException;
+import java.net.SocketTimeoutException;
+import java.net.UnknownHostException;
 import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.List;
 import java.util.Map;
+import java.util.function.Supplier;
 import org.springframework.http.MediaType;
 import org.springframework.http.client.SimpleClientHttpRequestFactory;
 import org.springframework.web.client.RestClient;
 import org.springframework.web.client.RestClientException;
 import org.springframework.web.client.RestClientResponseException;
 
-/** Minimal Auth0 Management API client: client-credentials token (cached) and user search. */
+/**
+ * Minimal Auth0 Management API client: client-credentials token (cached until shortly before it
+ * expires) and user search. Every call has connect and read timeouts; any failure becomes a {@link
+ * UsersProviderException} that says what went wrong without exposing credentials.
+ */
 public class Auth0ManagementClient {
 
+  static final Duration DEFAULT_CONNECT_TIMEOUT = Duration.ofSeconds(2);
+  static final Duration DEFAULT_READ_TIMEOUT = Duration.ofSeconds(5);
+
   private static final Duration TOKEN_SAFETY_MARGIN = Duration.ofSeconds(60);
+  private static final String TOKEN_REQUEST = "Auth0 token request";
+  private static final String USER_SEARCH = "Auth0 user search";
 
   private final RestClient restClient;
   private final String audience;
@@ -31,6 +45,17 @@ public class Auth0ManagementClient {
    *     with a scheme is used as the base URL as is (useful for tests).
    */
   public Auth0ManagementClient(String domain, String clientId, String clientSecret, Clock clock) {
+    this(domain, clientId, clientSecret, clock, DEFAULT_CONNECT_TIMEOUT, DEFAULT_READ_TIMEOUT);
+  }
+
+  /** Same as above with explicit timeouts, applied to each HTTP call (token and search). */
+  public Auth0ManagementClient(
+      String domain,
+      String clientId,
+      String clientSecret,
+      Clock clock,
+      Duration connectTimeout,
+      Duration readTimeout) {
     String trimmed = domain.trim().replaceAll("/+$", "");
     boolean hasScheme = trimmed.startsWith("http://") || trimmed.startsWith("https://");
     String host = hasScheme ? trimmed.substring(trimmed.indexOf("://") + 3) : trimmed;
@@ -40,8 +65,8 @@ public class Auth0ManagementClient {
     this.clientSecret = clientSecret;
     this.clock = clock;
     SimpleClientHttpRequestFactory factory = new SimpleClientHttpRequestFactory();
-    factory.setConnectTimeout(Duration.ofSeconds(5));
-    factory.setReadTimeout(Duration.ofSeconds(10));
+    factory.setConnectTimeout(connectTimeout);
+    factory.setReadTimeout(readTimeout);
     this.restClient = RestClient.builder().baseUrl(baseUrl).requestFactory(factory).build();
   }
 
@@ -54,19 +79,17 @@ public class Auth0ManagementClient {
         invalidateToken();
         return wrap(() -> doSearch(query, limit));
       }
-      throw failure("Auth0 user search failed with status " + e.getStatusCode().value(), e);
+      throw failure(USER_SEARCH, e);
     } catch (RestClientException e) {
-      throw failure("Auth0 user search failed: " + e.getClass().getSimpleName(), e);
+      throw failure(USER_SEARCH, e);
     }
   }
 
-  private List<Auth0User> wrap(java.util.function.Supplier<List<Auth0User>> call) {
+  private List<Auth0User> wrap(Supplier<List<Auth0User>> call) {
     try {
       return call.get();
-    } catch (RestClientResponseException e) {
-      throw failure("Auth0 user search failed with status " + e.getStatusCode().value(), e);
     } catch (RestClientException e) {
-      throw failure("Auth0 user search failed: " + e.getClass().getSimpleName(), e);
+      throw failure(USER_SEARCH, e);
     }
   }
 
@@ -113,10 +136,8 @@ public class Auth0ManagementClient {
                       "audience", audience))
               .retrieve()
               .body(TokenResponse.class);
-    } catch (RestClientResponseException e) {
-      throw failure("Auth0 token request failed with status " + e.getStatusCode().value(), e);
     } catch (RestClientException e) {
-      throw failure("Auth0 token request failed: " + e.getClass().getSimpleName(), e);
+      throw failure(TOKEN_REQUEST, e);
     }
     if (response == null || response.accessToken() == null || response.accessToken().isBlank()) {
       throw new UsersProviderException("Auth0 token response did not contain an access token");
@@ -132,9 +153,24 @@ public class Auth0ManagementClient {
     tokenExpiresAt = Instant.MIN;
   }
 
-  // The cause is dropped from the message on purpose: only status/type is exposed.
-  private static UsersProviderException failure(String message, RuntimeException cause) {
-    return new UsersProviderException(message, cause);
+  // The cause's message is left out on purpose (it may echo the response body): only the status,
+  // "timed out", "unreachable" or the exception type is exposed.
+  static UsersProviderException failure(String operation, RestClientException cause) {
+    if (cause instanceof RestClientResponseException response) {
+      return new UsersProviderException(
+          operation + " failed with status " + response.getStatusCode().value(), cause);
+    }
+    Throwable root = cause.getMostSpecificCause();
+    if (root instanceof SocketTimeoutException) {
+      return new UsersProviderException(operation + " timed out", cause);
+    }
+    if (root instanceof ConnectException
+        || root instanceof UnknownHostException
+        || root instanceof NoRouteToHostException) {
+      return new UsersProviderException(operation + " failed: Auth0 is unreachable", cause);
+    }
+    return new UsersProviderException(
+        operation + " failed: " + cause.getClass().getSimpleName(), cause);
   }
 
   record TokenResponse(

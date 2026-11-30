@@ -20,7 +20,9 @@ import org.springframework.context.annotation.Import;
 import org.springframework.http.MediaType;
 import org.springframework.test.web.servlet.MockMvc;
 
-@SpringBootTest
+// Permission logic only: the internal token is covered by DemoApplicationTests and the security
+// package tests.
+@SpringBootTest(properties = "internal-auth.enabled=false")
 @AutoConfigureMockMvc
 @Import(TestcontainersConfiguration.class)
 class SnippetPermissionControllerTest {
