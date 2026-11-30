@@ -4,7 +4,18 @@ Internal service that stores per-snippet permissions (who owns / can read which 
 
 ## Internal only
 
-The service does **not** validate JWTs and has no authentication of its own. It is protected by the private network: nginx does not expose it and only Snippets reaches it (`PERMISSIONS_URL` on the Snippets side). Never publish its port.
+The service does **not** validate JWTs. It is protected by the private network (nginx does not expose it and only Snippets reaches it, `PERMISSION_SERVICE_URL` on the Snippets side; never publish its port) and by a shared service token.
+
+### Internal token
+
+Every request must carry the header `X-Internal-Token` with the value of `INTERNAL_API_TOKEN` (the same value Snippets sends). The comparison is constant time. A missing or wrong token gets `401 {"error":"UNAUTHORIZED","message":"Missing or invalid internal token","details":[]}` and a `WARN` log line with the method and path (never the received value). Only `/actuator/health` and `/actuator/health/**` are exempt.
+
+| Variable | Default | Description |
+|---|---|---|
+| `INTERNAL_API_TOKEN` | (none) | Shared secret, at least 32 random characters (a shorter one starts but logs a warning), e.g. `openssl rand -hex 32`. Never logged. |
+| `INTERNAL_AUTH_ENABLED` | `true` | `false` turns the check off and logs one `WARN` at startup. Only for tests and local development. |
+
+With `INTERNAL_AUTH_ENABLED=true` (the default) and a blank `INTERNAL_API_TOKEN` the service **refuses to start**. A value that is not a boolean (`true/false`, `on/off`, `yes/no`, `1/0`) also stops the startup instead of turning the check off.
 
 ## Roles and actions
 
@@ -57,7 +68,9 @@ Other variables: `PORT`, `DB_URL`, `DB_USERNAME`, `DB_PASSWORD`.
 ## Running
 
 ```bash
-./gradlew bootRun
+INTERNAL_AUTH_ENABLED=false ./gradlew bootRun
+# or, to try the token check locally:
+INTERNAL_API_TOKEN=$(openssl rand -hex 32) ./gradlew bootRun
 ```
 
 Needs PostgreSQL (`DB_URL`, default `jdbc:postgresql://localhost:5432/permissions_db`). The schema is managed by Hibernate (`ddl-auto=update`).
