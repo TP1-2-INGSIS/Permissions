@@ -35,6 +35,19 @@ class UsersConfigurationTest {
   }
 
   @Test
+  void auth0TimeoutsCanBeConfigured() {
+    runner
+        .withPropertyValues(
+            "users.provider=auth0",
+            "auth0.domain=tenant.auth0.com",
+            "auth0.mgmt.client-id=id",
+            "auth0.mgmt.client-secret=secret",
+            "auth0.mgmt.connect-timeout=500ms",
+            "auth0.mgmt.read-timeout=3s")
+        .run(ctx -> assertThat(ctx).hasSingleBean(Auth0UserDirectory.class));
+  }
+
+  @Test
   void auth0ProviderFailsFastWhenVariablesAreMissing() {
     runner
         .withPropertyValues("users.provider=auth0", "auth0.domain=tenant.auth0.com")
