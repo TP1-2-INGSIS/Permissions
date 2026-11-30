@@ -17,6 +17,18 @@ Every request must carry the header `X-Internal-Token` with the value of `INTERN
 
 With `INTERNAL_AUTH_ENABLED=true` (the default) and a blank `INTERNAL_API_TOKEN` the service **refuses to start**. A value that is not a boolean (`true/false`, `on/off`, `yes/no`, `1/0`) also stops the startup instead of turning the check off.
 
+## Health
+
+Spring Boot Actuator exposes only `health`, on the application port and without the internal token:
+
+| Path | Meaning |
+|---|---|
+| `GET /actuator/health/liveness` | The process is up (`livenessState`). Used by the Swarm healthcheck. |
+| `GET /actuator/health/readiness` | Ready for traffic: `readinessState` plus its own PostgreSQL (`db`). Auth0 is deliberately not part of it. |
+| `GET /actuator/health` | Overall status. |
+
+Responses only carry `{"status": "UP"}` (or `DOWN` with `503`); details and components are hidden.
+
 ## Roles and actions
 
 | Role | Meaning |
