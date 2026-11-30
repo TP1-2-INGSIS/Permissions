@@ -72,8 +72,14 @@ Environment variables:
 | `AUTH0_DOMAIN` | with `auth0` | Tenant domain, e.g. `tenant.us.auth0.com`. |
 | `AUTH0_MGMT_CLIENT_ID` | with `auth0` | Machine to Machine app authorized on the Management API with scope `read:users`. |
 | `AUTH0_MGMT_CLIENT_SECRET` | with `auth0` | Secret of that app. Never logged or returned. |
+| `AUTH0_MGMT_CONNECT_TIMEOUT` | no (default `2s`) | Connect timeout of each call to Auth0. |
+| `AUTH0_MGMT_READ_TIMEOUT` | no (default `5s`) | Read timeout of each call to Auth0. |
 
-With `USERS_PROVIDER=auth0` the service fails to start if any of the three Auth0 variables is missing. Auth0 failures are returned as `502` with `{"error": "USERS_PROVIDER_ERROR", ...}`.
+With `USERS_PROVIDER=auth0` the service fails to start if any of the three Auth0 variables is missing.
+
+The Management API token (client credentials) is cached in memory until 60 s before it expires, so a search normally makes a single call; a `401` from the search drops the token, gets a new one and retries once. A search that also needs a new token makes two calls, so its worst case is twice the connect plus read timeouts (14 s with the defaults), which must stay below the read timeout Snippets uses towards this service. There are no other retries.
+
+Auth0 failures are returned as `502` with `{"error": "USERS_PROVIDER_ERROR", "message": ...}` and logged as a `WARN`. The message says what failed without credentials or Auth0's response body: `Auth0 user search timed out`, `Auth0 token request failed: Auth0 is unreachable`, `Auth0 user search failed with status 429` (rate limit), and so on. Only `GET /users` depends on Auth0; permissions keep working while it is down.
 
 Other variables: `PORT`, `DB_URL`, `DB_USERNAME`, `DB_PASSWORD`.
 

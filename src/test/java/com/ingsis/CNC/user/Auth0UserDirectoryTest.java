@@ -14,6 +14,8 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import com.github.tomakehurst.wiremock.WireMockServer;
 import com.github.tomakehurst.wiremock.core.WireMockConfiguration;
 import com.ingsis.CNC.user.dto.UserSummaryResponse;
+import java.net.NoRouteToHostException;
+import java.net.UnknownHostException;
 import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
@@ -22,6 +24,8 @@ import java.util.List;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.springframework.web.client.ResourceAccessException;
+import org.springframework.web.client.RestClientException;
 
 class Auth0UserDirectoryTest {
 
@@ -234,7 +238,64 @@ class Auth0UserDirectoryTest {
 
     assertThatThrownBy(() -> directory.search("ana", 5))
         .isInstanceOf(UsersProviderException.class)
-        .hasMessageContaining("Auth0 token request failed");
+        .hasMessage("Auth0 token request failed: Auth0 is unreachable");
+  }
+
+  private Auth0UserDirectory directoryWithReadTimeout(Duration readTimeout) {
+    return new Auth0UserDirectory(
+        new Auth0ManagementClient(
+            "http://localhost:" + wireMock.port(),
+            "client-id",
+            SECRET,
+            clock,
+            Duration.ofSeconds(1),
+            readTimeout));
+  }
+
+  @Test
+  void slowTokenEndpointTimesOut() {
+    wireMock.stubFor(
+        post(urlPathEqualTo("/oauth/token"))
+            .willReturn(
+                aResponse()
+                    .withFixedDelay(2000)
+                    .withHeader("Content-Type", "application/json")
+                    .withBody("{\"access_token\":\"tok-1\",\"expires_in\":86400}")));
+
+    assertThatThrownBy(() -> directoryWithReadTimeout(Duration.ofMillis(200)).search("ana", 5))
+        .isInstanceOf(UsersProviderException.class)
+        .hasMessage("Auth0 token request timed out");
+  }
+
+  @Test
+  void slowSearchTimesOutAndKeepsTheCachedToken() {
+    stubToken(86400);
+    wireMock.stubFor(
+        get(urlPathEqualTo("/api/v2/users"))
+            .willReturn(aResponse().withFixedDelay(2000).withBody("[]")));
+    Auth0UserDirectory slow = directoryWithReadTimeout(Duration.ofMillis(200));
+
+    assertThatThrownBy(() -> slow.search("ana", 5))
+        .isInstanceOf(UsersProviderException.class)
+        .hasMessage("Auth0 user search timed out");
+    assertThatThrownBy(() -> slow.search("ana", 5)).hasMessage("Auth0 user search timed out");
+    wireMock.verify(1, postRequestedFor(urlPathEqualTo("/oauth/token")));
+  }
+
+  @Test
+  void failuresAreDescribedWithoutTheCauseMessage() {
+    assertThat(
+            Auth0ManagementClient.failure(
+                    "op", new ResourceAccessException("x", new UnknownHostException(SECRET)))
+                .getMessage())
+        .isEqualTo("op failed: Auth0 is unreachable");
+    assertThat(
+            Auth0ManagementClient.failure(
+                    "op", new ResourceAccessException("x", new NoRouteToHostException(SECRET)))
+                .getMessage())
+        .isEqualTo("op failed: Auth0 is unreachable");
+    assertThat(Auth0ManagementClient.failure("op", new RestClientException(SECRET)).getMessage())
+        .isEqualTo("op failed: RestClientException");
   }
 
   @Test
