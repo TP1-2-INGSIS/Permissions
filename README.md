@@ -104,3 +104,34 @@ Needs PostgreSQL (`DB_URL`, default `jdbc:postgresql://localhost:5432/permission
 ## Quality gates
 
 `./gradlew check` runs Spotless, Checkstyle, tests and a JaCoCo gate of at least 80% line coverage.
+
+## Delivery and releases
+
+Images are published to `ghcr.io/tp1-2-ingsis/permission-service`. Pull requests target `dev`.
+
+| Event | Image | Deploy |
+|---|---|---|
+| Push to `dev` | Built from the commit: `dev-<sha7>` and `dev` | dev environment |
+| Push to `main` | The `dev-<sha7>` image of the same commit is re-tagged as `<sha7>` and `latest`, without rebuilding. If it does not exist (hotfix straight to `main`) the workflow warns and builds it. | prod environment |
+| Tag `vX.Y.Z` | `<sha7>` is re-tagged as `X.Y.Z`, and a GitHub release with generated notes is created | none |
+
+The deploy runs `docker service update --detach=false`, so the job waits for the rollout and fails (with an error annotation) if Swarm rolls the update back or pauses it.
+
+To promote and release:
+
+1. Merge the pull requests into `dev` and check the dev environment.
+2. Bump `version` in `build.gradle` (SemVer) in a pull request to `dev` if this is a new release.
+3. Fast-forward `main` to `dev`, so prod runs exactly the commit that was tested on dev:
+   ```bash
+   git switch main && git pull --ff-only
+   git merge --ff-only origin/dev
+   git push origin main
+   ```
+4. Wait for the CD run on `main` to finish (it publishes `<sha7>` and deploys prod).
+5. Tag that commit and push the tag. The release workflow checks that the tag is on `main`, publishes `permission-service:X.Y.Z` and creates the GitHub release:
+   ```bash
+   git tag -a v1.1.0 -m "v1.1.0"
+   git push origin v1.1.0
+   ```
+
+Release notes are generated from the merged pull requests and grouped by label as configured in `.github/release.yml`.
