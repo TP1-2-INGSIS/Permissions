@@ -9,6 +9,9 @@ import com.ingsis.CNC.permissions.dto.UserPermissionItem;
 import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.slf4j.MDC;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -16,6 +19,8 @@ import org.springframework.web.server.ResponseStatusException;
 
 @Service
 public class SnippetPermissionService {
+
+  private static final Logger LOG = LoggerFactory.getLogger(SnippetPermissionService.class);
 
   private final SnippetPermissionRepository repository;
 
@@ -32,6 +37,7 @@ public class SnippetPermissionService {
     SnippetPermission permission =
         new SnippetPermission(request.userId(), request.snippetId(), role);
     SnippetPermission saved = repository.save(permission);
+    logGranted(saved);
     return toResponse(saved);
   }
 
@@ -75,7 +81,11 @@ public class SnippetPermissionService {
 
   @Transactional
   public void deletePermissionsForSnippet(UUID snippetId) {
+    int count = repository.findAllBySnippetId(snippetId).size();
     repository.deleteAllBySnippetId(snippetId);
+    try (MDC.MDCCloseable ignored = MDC.putCloseable("snippetId", snippetId.toString())) {
+      LOG.info("permissions.deleted_for_snippet snippetId={} count={}", snippetId, count);
+    }
   }
 
   @Transactional
@@ -91,6 +101,7 @@ public class SnippetPermissionService {
             .orElseGet(() -> new SnippetPermission(request.userId(), request.snippetId(), role));
 
     SnippetPermission saved = repository.save(permission);
+    logGranted(saved);
     return toResponse(saved);
   }
 
@@ -122,6 +133,7 @@ public class SnippetPermissionService {
                     request.targetUserId(), request.snippetId(), SnippetRole.READ));
 
     SnippetPermission saved = repository.save(guestPermission);
+    logGranted(saved);
     return toResponse(saved);
   }
 
@@ -148,6 +160,18 @@ public class SnippetPermissionService {
         .findByUserIdAndSnippetId(userId, snippetId)
         .map(p -> p.getRole() == SnippetRole.OWNER)
         .orElse(false);
+  }
+
+  private static void logGranted(SnippetPermission permission) {
+    try (MDC.MDCCloseable s =
+            MDC.putCloseable("snippetId", String.valueOf(permission.getSnippetId()));
+        MDC.MDCCloseable u = MDC.putCloseable("userId", permission.getUserId())) {
+      LOG.info(
+          "permission.granted snippetId={} userId={} role={}",
+          permission.getSnippetId(),
+          permission.getUserId(),
+          permission.getRole());
+    }
   }
 
   private SnippetPermissionResponse toResponse(SnippetPermission permission) {
