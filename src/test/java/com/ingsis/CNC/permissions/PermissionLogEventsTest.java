@@ -7,7 +7,6 @@ import static org.mockito.Mockito.when;
 
 import com.ingsis.CNC.permissions.dto.CreatePermissionRequest;
 import com.ingsis.CNC.permissions.dto.ShareSnippetRequest;
-import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
 import org.junit.jupiter.api.Test;
@@ -33,7 +32,8 @@ class PermissionLogEventsTest {
     service.createPermission(new CreatePermissionRequest(snippetId, "auth0|u1", SnippetRole.OWNER));
 
     assertThat(output.getOut())
-        .contains("permission.granted snippetId=" + snippetId + " userId=auth0|u1 role=OWNER");
+        .contains(
+            "permission.granted snippetId=" + snippetId + " targetUserId=auth0|u1 role=OWNER");
     assertThat(MDC.get("snippetId")).isNull();
     assertThat(MDC.get("userId")).isNull();
   }
@@ -45,7 +45,7 @@ class PermissionLogEventsTest {
         new CreatePermissionRequest(snippetId, "auth0|u2", SnippetRole.READ));
 
     assertThat(output.getOut())
-        .contains("permission.granted snippetId=" + snippetId + " userId=auth0|u2 role=READ");
+        .contains("permission.granted snippetId=" + snippetId + " targetUserId=auth0|u2 role=READ");
   }
 
   @Test
@@ -56,20 +56,62 @@ class PermissionLogEventsTest {
     service.shareSnippet(new ShareSnippetRequest("owner", "guest", snippetId));
 
     assertThat(output.getOut())
-        .contains("permission.granted snippetId=" + snippetId + " userId=guest role=READ");
+        .contains("permission.granted snippetId=" + snippetId + " targetUserId=guest role=READ");
   }
 
   @Test
   void bulkDeleteLogsCount(CapturedOutput output) {
-    when(repository.findAllBySnippetId(snippetId))
-        .thenReturn(
-            List.of(
-                new SnippetPermission("a", snippetId, SnippetRole.OWNER),
-                new SnippetPermission("b", snippetId, SnippetRole.READ)));
+    when(repository.deleteAllBySnippetId(snippetId)).thenReturn(2L);
     service.deletePermissionsForSnippet(snippetId);
 
     assertThat(output.getOut())
         .contains("permissions.deleted_for_snippet snippetId=" + snippetId + " count=2");
     assertThat(MDC.get("snippetId")).isNull();
+  }
+
+  @Test
+  void emailLikeTargetIsRedactedAndNoUserIdInTheMdc(CapturedOutput output) {
+    echoSave();
+    service.createPermission(
+        new CreatePermissionRequest(snippetId, "someone@example.com", SnippetRole.READ));
+
+    assertThat(output.getOut())
+        .contains("targetUserId=redacted")
+        .doesNotContain("someone@example.com");
+  }
+
+  @Test
+  void createOrUpdateWithSameRoleDoesNotLogGranted(CapturedOutput output) {
+    echoSave();
+    when(repository.findByUserIdAndSnippetId("auth0|u3", snippetId))
+        .thenReturn(Optional.of(new SnippetPermission("auth0|u3", snippetId, SnippetRole.READ)));
+    service.createOrUpdatePermission(
+        new CreatePermissionRequest(snippetId, "auth0|u3", SnippetRole.READ));
+
+    assertThat(output.getOut()).doesNotContain("permission.granted");
+  }
+
+  @Test
+  void createOrUpdateWithNewRoleLogsGranted(CapturedOutput output) {
+    echoSave();
+    when(repository.findByUserIdAndSnippetId("auth0|u3", snippetId))
+        .thenReturn(Optional.of(new SnippetPermission("auth0|u3", snippetId, SnippetRole.READ)));
+    service.createOrUpdatePermission(
+        new CreatePermissionRequest(snippetId, "auth0|u3", SnippetRole.OWNER));
+
+    assertThat(output.getOut()).contains("permission.granted").contains("role=OWNER");
+  }
+
+  @Test
+  void previousSnippetIdInTheMdcIsRestored() {
+    echoSave();
+    MDC.put("snippetId", "outer");
+    try {
+      service.createPermission(
+          new CreatePermissionRequest(snippetId, "auth0|u1", SnippetRole.READ));
+      assertThat(MDC.get("snippetId")).isEqualTo("outer");
+    } finally {
+      MDC.remove("snippetId");
+    }
   }
 }
