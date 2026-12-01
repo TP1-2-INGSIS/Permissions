@@ -48,7 +48,8 @@ public class InternalAuthConfiguration {
         new FilterRegistrationBean<>(new InternalAuthFilter(trimmed));
     registration.setName("internalAuthFilter");
     registration.addUrlPatterns("/*");
-    registration.setOrder(Ordered.HIGHEST_PRECEDENCE);
+    // After RequestIdFilter (HIGHEST_PRECEDENCE) so rejections carry the requestId.
+    registration.setOrder(Ordered.HIGHEST_PRECEDENCE + 10);
     return registration;
   }
 

@@ -17,5 +17,5 @@ public interface SnippetPermissionRepository extends JpaRepository<SnippetPermis
 
   List<SnippetPermission> findAllBySnippetId(UUID snippetId);
 
-  void deleteAllBySnippetId(UUID snippetId);
+  long deleteAllBySnippetId(UUID snippetId);
 }

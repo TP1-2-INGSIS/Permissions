@@ -9,6 +9,10 @@ import com.ingsis.CNC.permissions.dto.UserPermissionItem;
 import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
+import java.util.regex.Pattern;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.slf4j.MDC;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -16,6 +20,8 @@ import org.springframework.web.server.ResponseStatusException;
 
 @Service
 public class SnippetPermissionService {
+
+  private static final Logger LOG = LoggerFactory.getLogger(SnippetPermissionService.class);
 
   private final SnippetPermissionRepository repository;
 
@@ -32,6 +38,7 @@ public class SnippetPermissionService {
     SnippetPermission permission =
         new SnippetPermission(request.userId(), request.snippetId(), role);
     SnippetPermission saved = repository.save(permission);
+    logGranted(saved, true);
     return toResponse(saved);
   }
 
@@ -75,22 +82,28 @@ public class SnippetPermissionService {
 
   @Transactional
   public void deletePermissionsForSnippet(UUID snippetId) {
-    repository.deleteAllBySnippetId(snippetId);
+    long count = repository.deleteAllBySnippetId(snippetId);
+    withSnippetId(
+        snippetId,
+        () -> LOG.info("permissions.deleted_for_snippet snippetId={} count={}", snippetId, count));
   }
 
   @Transactional
   public SnippetPermissionResponse createOrUpdatePermission(CreatePermissionRequest request) {
     SnippetRole role = request.effectiveRole() != null ? request.effectiveRole() : SnippetRole.READ;
+    Optional<SnippetPermission> existing =
+        repository.findByUserIdAndSnippetId(request.userId(), request.snippetId());
+    boolean changed = existing.isEmpty() || existing.get().getRole() != role;
     SnippetPermission permission =
-        repository
-            .findByUserIdAndSnippetId(request.userId(), request.snippetId())
-            .map(existing -> {
-              existing.setRole(role);
-              return existing;
+        existing
+            .map(e -> {
+              e.setRole(role);
+              return e;
             })
             .orElseGet(() -> new SnippetPermission(request.userId(), request.snippetId(), role));
 
     SnippetPermission saved = repository.save(permission);
+    logGranted(saved, changed);
     return toResponse(saved);
   }
 
@@ -108,9 +121,11 @@ public class SnippetPermissionService {
           HttpStatus.FORBIDDEN, "Only the owner can share this snippet");
     }
 
+    Optional<SnippetPermission> existingGuest =
+        repository.findByUserIdAndSnippetId(request.targetUserId(), request.snippetId());
+    SnippetRole previousRole = existingGuest.map(SnippetPermission::getRole).orElse(null);
     SnippetPermission guestPermission =
-        repository
-            .findByUserIdAndSnippetId(request.targetUserId(), request.snippetId())
+        existingGuest
             .map(existing -> {
               if (existing.getRole() != SnippetRole.OWNER) {
                 existing.setRole(SnippetRole.READ);
@@ -122,6 +137,7 @@ public class SnippetPermissionService {
                     request.targetUserId(), request.snippetId(), SnippetRole.READ));
 
     SnippetPermission saved = repository.save(guestPermission);
+    logGranted(saved, previousRole != saved.getRole());
     return toResponse(saved);
   }
 
@@ -148,6 +164,52 @@ public class SnippetPermissionService {
         .findByUserIdAndSnippetId(userId, snippetId)
         .map(p -> p.getRole() == SnippetRole.OWNER)
         .orElse(false);
+  }
+
+  private static final Pattern SAFE_ID = Pattern.compile("^[A-Za-z0-9|._-]{1,128}$");
+
+  /** The beneficiary, never the caller (unknown here): ids that look like emails are redacted. */
+  private static String safeUserId(String userId) {
+    return userId != null && SAFE_ID.matcher(userId).matches() ? userId : "redacted";
+  }
+
+  private static void logGranted(SnippetPermission permission, boolean changed) {
+    UUID snippetId = permission.getSnippetId();
+    String target = safeUserId(permission.getUserId());
+    if (changed) {
+      withSnippetId(
+          snippetId,
+          () ->
+              LOG.info(
+                  "permission.granted snippetId={} targetUserId={} role={}",
+                  snippetId,
+                  target,
+                  permission.getRole()));
+    } else {
+      withSnippetId(
+          snippetId,
+          () ->
+              LOG.debug(
+                  "permission.unchanged snippetId={} targetUserId={} role={}",
+                  snippetId,
+                  target,
+                  permission.getRole()));
+    }
+  }
+
+  /** Sets MDC snippetId for the action and restores the previous value afterwards. */
+  private static void withSnippetId(UUID snippetId, Runnable action) {
+    String previous = MDC.get("snippetId");
+    MDC.put("snippetId", String.valueOf(snippetId));
+    try {
+      action.run();
+    } finally {
+      if (previous == null) {
+        MDC.remove("snippetId");
+      } else {
+        MDC.put("snippetId", previous);
+      }
+    }
   }
 
   private SnippetPermissionResponse toResponse(SnippetPermission permission) {

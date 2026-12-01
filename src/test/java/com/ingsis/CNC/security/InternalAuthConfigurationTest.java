@@ -48,7 +48,7 @@ class InternalAuthConfigurationTest {
           FilterRegistrationBean<?> registration = ctx.getBean(FilterRegistrationBean.class);
           assertThat(registration.getFilter()).isInstanceOf(InternalAuthFilter.class);
           assertThat(registration.getUrlPatterns()).containsExactly("/*");
-          assertThat(registration.getOrder()).isEqualTo(Ordered.HIGHEST_PRECEDENCE);
+          assertThat(registration.getOrder()).isEqualTo(Ordered.HIGHEST_PRECEDENCE + 10);
           assertThat(ctx.containsBean("internalAuthDisabledWarning")).isFalse();
         });
     assertThat(output).doesNotContain(TOKEN).doesNotContain("shorter than");
